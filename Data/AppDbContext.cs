@@ -34,11 +34,6 @@ namespace WorkSphere.API.Data
         public DbSet<ApprovalStep> ApprovalSteps => Set<ApprovalStep>();
         public DbSet<ApprovalHistory> ApprovalHistories => Set<ApprovalHistory>();
 
-        // 18-21: 4-Phase Recruitment & Onboarding Funnel
-        public DbSet<JobOpening> JobOpenings => Set<JobOpening>();
-        public DbSet<Candidate> Candidates => Set<Candidate>();
-        public DbSet<CandidatePhaseEvaluation> CandidatePhaseEvaluations => Set<CandidatePhaseEvaluation>();
-        public DbSet<CandidateOffer> CandidateOffers => Set<CandidateOffer>();
 
         // 22-23: Unified Request Management & Multi-Stage Approval Chains (Leave, Resignation, Hike, Promotion)
         public DbSet<EmployeeRequest> EmployeeRequests => Set<EmployeeRequest>();
@@ -131,20 +126,6 @@ namespace WorkSphere.API.Data
                 entity.HasIndex(p => p.Code).IsUnique();
             });
 
-            modelBuilder.Entity<JobOpening>(entity =>
-            {
-                entity.HasIndex(j => j.JobCode).IsUnique();
-            });
-
-            modelBuilder.Entity<Candidate>(entity =>
-            {
-                entity.HasIndex(c => c.CandidateCode).IsUnique();
-            });
-
-            modelBuilder.Entity<CandidatePhaseEvaluation>(entity =>
-            {
-                entity.HasIndex(e => new { e.CandidateId, e.PhaseNumber }).IsUnique();
-            });
 
             modelBuilder.Entity<EmployeeRequest>(entity =>
             {

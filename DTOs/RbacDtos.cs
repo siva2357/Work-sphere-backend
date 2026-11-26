@@ -15,6 +15,8 @@ namespace WorkSphere.API.DTOs
         [MaxLength(300)]
         public string? Description { get; set; }
 
+        public Guid? HeadEmployeeId { get; set; }
+
         public Guid? ParentDepartmentId { get; set; }
     }
 
@@ -104,3 +106,17 @@ namespace WorkSphere.API.DTOs
     }
 }
 
+
+    public class UpdateOrganizationalLevelDto
+    {
+        [Required]
+        [MaxLength(15)]
+        public string Code { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(100)]
+        public string Name { get; set; } = string.Empty;
+
+        [MaxLength(300)]
+        public string? Description { get; set; }
+    }

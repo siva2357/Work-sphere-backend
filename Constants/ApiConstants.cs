@@ -79,24 +79,6 @@ namespace WorkSphere.API.Constants
             public const string FullApprovalWorkflows = "/api/rbac/approval-workflows";
         }
 
-        /// <summary>
-        /// 4. 4-Phase Recruitment & Onboarding Funnel (/api/recruitment)
-        /// </summary>
-        public static class Recruitment
-        {
-            public const string Base = "api/recruitment";
-            public const string WorkflowOverview = "workflow-overview";
-            public const string Jobs = "jobs";
-            public const string ExternalApply = "external/apply";
-            public const string Candidates = "candidates";
-            public const string EvaluatePhase = "candidates/{candidateId:guid}/evaluate-phase";
-            public const string OnboardCandidate = "candidates/{candidateId:guid}/onboard";
-
-            public const string FullWorkflowOverview = "/api/recruitment/workflow-overview";
-            public const string FullJobs = "/api/recruitment/jobs";
-            public const string FullExternalApply = "/api/recruitment/external/apply";
-            public const string FullCandidates = "/api/recruitment/candidates";
-        }
 
         /// <summary>
         /// 5. Unified Request Management Linked to Multi-Stage Approval Chains (/api/requests)

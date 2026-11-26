@@ -125,15 +125,23 @@ namespace WorkSphere.API.DTOs
         public string InitialPassword { get; set; } = "Welcome@12345";
         public string? Phone { get; set; }
         /// <summary>
-        /// Department code (e.g. "ENG", "ENG-FE", "ENG-BE", "PROD", "QA", "HR", "FIN", etc.)
+        /// Department code (e.g. "IT", "HR", "FIN", "OPS", "PMO", "SALES", "MKT", "CS", "LEGAL", "PROC", "EXEC")
         /// </summary>
-        public string DepartmentCode { get; set; } = "ENG";
+        public string DepartmentCode { get; set; } = "IT";
         /// <summary>
-        /// Designation code (e.g. "DESIG_DEV", "DESIG_SR_DEV", "DESIG_TEAM_LEAD", "DESIG_PM", "DESIG_HR_EXEC")
+        /// Organizational level code (e.g. "L1".."L10")
+        /// </summary>
+        public string? LevelCode { get; set; }
+        /// <summary>
+        /// Optional job title free-text (e.g. "Senior Cloud Engineer", "Talent Specialist")
+        /// </summary>
+        public string? JobTitle { get; set; }
+        /// <summary>
+        /// Deprecated designation code kept for legacy callers
         /// </summary>
         public string? DesignationCode { get; set; }
         /// <summary>
-        /// System role code (e.g. "EMP_DEVELOPER", "EMP_SR_DEVELOPER", "EMP_TEAM_LEAD", "EMP_PROJECT_MANAGER", "HR_RECRUITER")
+        /// System role code (e.g. "EMP_HR_ADMIN", "EMP_EMPLOYEE", "EMP_DEPT_MANAGER", "EMP_PROJECT_MANAGER", "EMP_TEAM_LEAD")
         /// </summary>
         public string? RoleCode { get; set; }
         /// <summary>
@@ -158,5 +166,23 @@ namespace WorkSphere.API.DTOs
         public List<string> Messages { get; set; } = new();
         public List<object> ImportedEmployees { get; set; } = new();
     }
+
+    public class MainHrUpdateEmployeeDto
+    {
+        public string? FullName { get; set; }
+        public string? Email { get; set; }
+        public string? Phone { get; set; }
+        public string? DepartmentCode { get; set; }
+        public string? LevelCode { get; set; }
+        public string? JobTitle { get; set; }
+        public string? DesignationCode { get; set; }
+        public string? RoleCode { get; set; }
+        public string? EmploymentType { get; set; }
+        public string? WorkStatus { get; set; }
+        public string? WorkLocation { get; set; }
+        public string? ManagerEmployeeCode { get; set; }
+    }
+
+
 }
 

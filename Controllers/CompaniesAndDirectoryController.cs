@@ -185,10 +185,10 @@ namespace WorkSphere.API.Controllers
             await _db.SaveChangesAsync();
 
             var hrDept = await _db.Departments.FirstOrDefaultAsync(d => d.Code == "HR");
-            var h1Level = await _db.OrganizationalLevels.FirstOrDefaultAsync(l => l.Code == "H1");
-            var chroDesig = await _db.Designations.FirstOrDefaultAsync(d => d.Code == "DESIG_CHRO");
-            var chroRole = await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.Chro);
-            var hrMgrRole = await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.HrManager);
+            var l2Level = await _db.OrganizationalLevels.FirstOrDefaultAsync(l => l.Code == "L2");
+            var chroRole = await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.EmpHrAdmin)
+                ?? await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.Chro);
+            var orgAdminRole = await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.EmpOrgAdmin);
 
             var empCount = await _db.Employees.CountAsync();
             var mainHrEmployee = new Employee
@@ -200,8 +200,8 @@ namespace WorkSphere.API.Controllers
                 CompanyId = company.Id,
                 IsMainHr = true,
                 DepartmentId = hrDept?.Id,
-                DesignationId = chroDesig?.Id,
-                OrganizationalLevelId = h1Level?.Id,
+                OrganizationalLevelId = l2Level?.Id,
+                JobTitle = "Chief Human Resources Officer",
                 Phone = dto.MainHrPhone ?? "+91 98000 00000",
                 EmploymentType = "Full-time",
                 WorkLocation = dto.Headquarters,
@@ -224,12 +224,12 @@ namespace WorkSphere.API.Controllers
                 });
             }
 
-            if (hrMgrRole != null)
+            if (orgAdminRole != null)
             {
                 _db.EmployeeRoles.Add(new EmployeeRole
                 {
                     EmployeeId = mainHrEmployee.Id,
-                    RoleId = hrMgrRole.Id,
+                    RoleId = orgAdminRole.Id,
                     IsPrimary = false
                 });
             }
@@ -332,11 +332,12 @@ namespace WorkSphere.API.Controllers
                     id = e.EmployeeCode,
                     employeeCode = e.EmployeeCode,
                     name = e.FullName,
-                    role = e.Designation?.Title ?? "Specialist",
+                    role = !string.IsNullOrWhiteSpace(e.JobTitle) ? e.JobTitle : (e.Designation?.Title ?? (e.EmployeeRoles.FirstOrDefault(er => er.IsPrimary)?.Role?.Name ?? "Specialist")),
+                    jobTitle = e.JobTitle,
                     level = e.OrganizationalLevel?.Code ?? "L8",
-                    hierarchyTrack = e.OrganizationalLevel?.HierarchyTrack ?? "Employee",
-                    department = e.Department?.Name ?? "Engineering",
-                    departmentCode = e.Department?.Code ?? "ENG",
+                    hierarchyTrack = e.OrganizationalLevel?.HierarchyTrack ?? "Organization",
+                    department = e.Department?.Name ?? "IT & Technology",
+                    departmentCode = e.Department?.Code ?? "IT",
                     email = e.Email,
                     phone = e.Phone ?? "+91 98450 12345",
                     location = e.WorkLocation,
@@ -413,32 +414,28 @@ namespace WorkSphere.API.Controllers
                 return Conflict(new { message = $"An employee with email '{normalizedEmail}' already exists." });
             }
 
-            // Resolve Department
+            // Resolve Department (default to IT if not specified or legacy ENG)
+            var targetDeptCode = !string.IsNullOrWhiteSpace(dto.DepartmentCode) ? dto.DepartmentCode.Trim() : "IT";
+            if (targetDeptCode.Equals("ENG", StringComparison.OrdinalIgnoreCase)) targetDeptCode = "IT";
+
             var dept = await _db.Departments
-                .FirstOrDefaultAsync(d => d.Code == dto.DepartmentCode.ToUpper() || d.Name.ToLower() == dto.DepartmentCode.ToLower())
-                ?? await _db.Departments.FirstAsync(d => d.Code == "ENG");
+                .FirstOrDefaultAsync(d => d.Code.ToLower() == targetDeptCode.ToLower() || d.Name.ToLower() == targetDeptCode.ToLower())
+                ?? await _db.Departments.FirstAsync(d => d.Code == "IT");
 
-            // Resolve Designation & Level
-            Designation? desig = null;
-            if (!string.IsNullOrWhiteSpace(dto.DesignationCode))
-            {
-                desig = await _db.Designations
-                    .Include(d => d.OrganizationalLevel)
-                    .FirstOrDefaultAsync(d => d.Code == dto.DesignationCode.ToUpper() || d.Title.ToLower() == dto.DesignationCode.ToLower());
-            }
-            desig ??= await _db.Designations
-                .Include(d => d.OrganizationalLevel)
-                .FirstAsync(d => d.Code == "DESIG_DEV");
+            // Resolve Organizational Level (default to L8)
+            var targetLevelCode = !string.IsNullOrWhiteSpace(dto.LevelCode) ? dto.LevelCode.Trim().ToUpper() : "L8";
+            var level = await _db.OrganizationalLevels.FirstOrDefaultAsync(l => l.Code == targetLevelCode)
+                ?? await _db.OrganizationalLevels.FirstAsync(l => l.Code == "L8");
 
-            // Resolve System Role
-            var targetRoleCode = !string.IsNullOrWhiteSpace(dto.RoleCode)
-                ? dto.RoleCode.ToUpper()
-                : (desig.DefaultRoleCode ?? SystemRoleCodes.Developer);
+            // Resolve System Role (default to EMP_EMPLOYEE or EMP_HR_ADMIN for HR dept)
+            var defaultRole = dept.Code == "HR" ? SystemRoleCodes.EmpHrExecutive : SystemRoleCodes.EmpEmployee;
+            var targetRoleCode = !string.IsNullOrWhiteSpace(dto.RoleCode) ? dto.RoleCode.Trim().ToUpper() : defaultRole;
 
             var role = await _db.Roles.FirstOrDefaultAsync(r => r.Code == targetRoleCode)
-                ?? await _db.Roles.FirstAsync(r => r.Code == SystemRoleCodes.Developer);
+                ?? await _db.Roles.FirstOrDefaultAsync(r => r.Code == defaultRole)
+                ?? await _db.Roles.FirstAsync(r => r.Code == SystemRoleCodes.EmpEmployee);
 
-            var portalType = desig.HierarchyTrack == HierarchyTracks.Hr ? PortalTypes.Hr : PortalTypes.Employee;
+            var portalType = (targetRoleCode == SystemRoleCodes.EmpHrAdmin || dept.Code == "HR") ? PortalTypes.Hr : PortalTypes.Employee;
 
             var companyEmpCount = await _db.Employees.CountAsync(e => e.CompanyId == company.Id);
             var prefix = company.CompanyCode == "CMP-002" ? "NX" : "EMP";
@@ -460,8 +457,8 @@ namespace WorkSphere.API.Controllers
                 CompanyId = company.Id,
                 IsMainHr = false,
                 DepartmentId = dept.Id,
-                DesignationId = desig.Id,
-                OrganizationalLevelId = desig.OrganizationalLevelId,
+                OrganizationalLevelId = level.Id,
+                JobTitle = !string.IsNullOrWhiteSpace(dto.JobTitle) ? dto.JobTitle.Trim() : dto.DesignationCode,
                 Phone = dto.Phone ?? "+91 98450 55667",
                 EmploymentType = dto.EmploymentType,
                 WorkLocation = dto.WorkLocation,
@@ -542,8 +539,9 @@ namespace WorkSphere.API.Controllers
                     companyCode = company.CompanyCode,
                     companyName = company.Name,
                     portalType = newEmployee.PortalType,
-                    level = desig.OrganizationalLevel?.Code,
-                    role = desig.Title,
+                    level = level.Code,
+                    role = !string.IsNullOrWhiteSpace(newEmployee.JobTitle) ? newEmployee.JobTitle : role.Name,
+                    jobTitle = newEmployee.JobTitle,
                     systemRoleCode = role.Code,
                     department = dept.Name,
                     departmentCode = dept.Code,
@@ -554,6 +552,129 @@ namespace WorkSphere.API.Controllers
                     createdByMainHr = creatorHr.FullName
                 }
             });
+        }
+
+        /// <summary>
+        /// Updates an existing employee in the Company's Employee Directory in PostgreSQL.
+        /// </summary>
+        [HttpPut("companies/{companyCode}/directory/employees/{id}")]
+        [HttpPut("employee-directory/employees/{id}")]
+        public async Task<IActionResult> UpdateEmployeeInDirectory(
+            string id,
+            [FromBody] MainHrUpdateEmployeeDto dto,
+            string? companyCode = null)
+        {
+            var claimCompanyCode = User.FindFirst("company_code")?.Value;
+            var targetCompanyCode = (!string.IsNullOrWhiteSpace(companyCode) ? companyCode : (claimCompanyCode ?? "CMP-001")).ToUpper();
+
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.CompanyCode == targetCompanyCode);
+            if (company == null)
+                return NotFound(new { message = $"Company '{targetCompanyCode}' not found." });
+
+            var employee = await _db.Employees
+                .Include(e => e.Department)
+                .Include(e => e.Designation)
+                .Include(e => e.OrganizationalLevel)
+                .FirstOrDefaultAsync(e => e.CompanyId == company.Id && (e.Id.ToString() == id || e.EmployeeCode.ToLower() == id.ToLower()));
+
+            if (employee == null)
+                return NotFound(new { message = $"Employee '{id}' not found in company '{targetCompanyCode}'." });
+
+            if (!string.IsNullOrWhiteSpace(dto.FullName)) employee.FullName = dto.FullName.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.Email)) employee.Email = dto.Email.Trim().ToLowerInvariant();
+            if (dto.Phone != null) employee.Phone = dto.Phone.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.EmploymentType)) employee.EmploymentType = dto.EmploymentType.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.WorkStatus)) employee.WorkStatus = dto.WorkStatus.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.WorkLocation)) employee.WorkLocation = dto.WorkLocation.Trim();
+
+            if (!string.IsNullOrWhiteSpace(dto.DepartmentCode))
+            {
+                var targetDept = dto.DepartmentCode.Trim();
+                if (targetDept.Equals("ENG", StringComparison.OrdinalIgnoreCase)) targetDept = "IT";
+                var dept = await _db.Departments.FirstOrDefaultAsync(d => d.Code.ToLower() == targetDept.ToLower() || d.Name.ToLower() == targetDept.ToLower());
+                if (dept != null) employee.DepartmentId = dept.Id;
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.LevelCode))
+            {
+                var lvl = await _db.OrganizationalLevels.FirstOrDefaultAsync(l => l.Code.ToLower() == dto.LevelCode.Trim().ToLower());
+                if (lvl != null) employee.OrganizationalLevelId = lvl.Id;
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.JobTitle))
+            {
+                employee.JobTitle = dto.JobTitle.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.DesignationCode))
+            {
+                employee.JobTitle = dto.DesignationCode.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.RoleCode))
+            {
+                var role = await _db.Roles.FirstOrDefaultAsync(r => r.Code.ToLower() == dto.RoleCode.Trim().ToLower());
+                if (role != null)
+                {
+                    var existingRole = await _db.EmployeeRoles.FirstOrDefaultAsync(er => er.EmployeeId == employee.Id && er.IsPrimary);
+                    if (existingRole != null)
+                    {
+                        existingRole.RoleId = role.Id;
+                    }
+                    else
+                    {
+                        _db.EmployeeRoles.Add(new EmployeeRole { EmployeeId = employee.Id, RoleId = role.Id, IsPrimary = true });
+                    }
+                }
+            }
+
+            await _db.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = $"Employee '{employee.EmployeeCode}' updated successfully.",
+                employee = new
+                {
+                    id = employee.EmployeeCode,
+                    employee.EmployeeCode,
+                    name = employee.FullName,
+                    email = employee.Email,
+                    department = employee.Department?.Name,
+                    role = !string.IsNullOrWhiteSpace(employee.JobTitle) ? employee.JobTitle : (employee.Designation?.Title ?? "Employee"),
+                    jobTitle = employee.JobTitle,
+                    status = employee.WorkStatus,
+                    location = employee.WorkLocation
+                }
+            });
+        }
+
+        /// <summary>
+        /// Deactivates or removes an employee from the Company Directory.
+        /// </summary>
+        [HttpDelete("companies/{companyCode}/directory/employees/{id}")]
+        [HttpDelete("employee-directory/employees/{id}")]
+        public async Task<IActionResult> DeleteEmployeeFromDirectory(string id, string? companyCode = null)
+        {
+            var claimCompanyCode = User.FindFirst("company_code")?.Value;
+            var targetCompanyCode = (!string.IsNullOrWhiteSpace(companyCode) ? companyCode : (claimCompanyCode ?? "CMP-001")).ToUpper();
+
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.CompanyCode == targetCompanyCode);
+            if (company == null)
+                return NotFound(new { message = $"Company '{targetCompanyCode}' not found." });
+
+            var employee = await _db.Employees
+                .FirstOrDefaultAsync(e => e.CompanyId == company.Id && (e.Id.ToString() == id || e.EmployeeCode.ToLower() == id.ToLower()));
+
+            if (employee == null)
+                return NotFound(new { message = $"Employee '{id}' not found in company '{targetCompanyCode}'." });
+
+            if (employee.IsMainHr)
+                return BadRequest(new { message = "Main HR Administrator account cannot be deactivated or deleted." });
+
+            employee.IsActive = false;
+            employee.WorkStatus = "Inactive";
+            await _db.SaveChangesAsync();
+
+            return Ok(new { message = $"Employee '{employee.EmployeeCode}' deactivated successfully." });
         }
 
         // =========================================================================
@@ -717,14 +838,16 @@ namespace WorkSphere.API.Controllers
             // In-memory cache for ultra-fast lookup
             var allDepts = await _db.Departments.ToListAsync();
             var allDesigs = await _db.Designations.Include(d => d.OrganizationalLevel).ToListAsync();
+            var allLevels = await _db.OrganizationalLevels.ToListAsync();
             var allRoles = await _db.Roles.ToListAsync();
             var existingEmails = (await _db.Employees.Select(e => e.Email.ToLower()).ToListAsync()).ToHashSet();
 
-            var defaultDept = allDepts.FirstOrDefault(d => d.Code == "ENG") ?? allDepts.First();
-            var defaultDesig = allDesigs.FirstOrDefault(d => d.Code == "DESIG_DEV") ?? allDesigs.First();
-            var defaultRole = allRoles.FirstOrDefault(r => r.Code == SystemRoleCodes.Developer) ?? allRoles.First();
+            var defaultDept = allDepts.FirstOrDefault(d => d.Code == "IT") ?? allDepts.First();
+            var defaultDesig = allDesigs.FirstOrDefault(d => d.Code == "DESIG_DEV") ?? allDesigs.FirstOrDefault();
+            var defaultLevel = allLevels.FirstOrDefault(l => l.Code == "L8") ?? allLevels.FirstOrDefault();
+            var defaultRole = allRoles.FirstOrDefault(r => r.Code == SystemRoleCodes.EmpEmployee || r.Code == SystemRoleCodes.Developer) ?? allRoles.First();
 
-            var prefix = company.CompanyCode == "CMP-002" ? "NX" : "EMP";
+            var prefix = company.CompanyCode.StartsWith("SUBK", StringComparison.OrdinalIgnoreCase) ? "SUBK" : (company.CompanyCode == "CMP-002" ? "NX" : "EMP");
             var companyEmpCount = await _db.Employees.CountAsync(e => e.CompanyId == company.Id);
             var initialDocCount = await _db.EmployeeDocuments.CountAsync();
 
@@ -750,25 +873,40 @@ namespace WorkSphere.API.Controllers
                     continue;
                 }
 
-                // Resolve Dept
-                var deptCode = (item.DepartmentCode ?? "ENG").Trim().ToUpper();
-                var dept = allDepts.FirstOrDefault(d => d.Code.Equals(deptCode, StringComparison.OrdinalIgnoreCase) || d.Name.Equals(deptCode, StringComparison.OrdinalIgnoreCase))
+                // Resolve Dept (with alias mapping for legacy codes)
+                var rawDept = (item.DepartmentCode ?? "IT").Trim().ToUpper();
+                var mappedDeptCode = rawDept switch
+                {
+                    "ENG" or "ENG-FE" or "ENG-BE" or "ENG-MOB" or "ENG-FS" or "ENG-ARCH" or "DEVOPS" or "QA" or "DATA" or "AI" or "SEC" => "IT",
+                    "PROD" or "AGILE" or "UX" => "PMO",
+                    "FIN" or "FINANCE" or "ACC" or "ACCOUNTING" => "FIN",
+                    "PEOPLE" or "TALENT" => "HR",
+                    "SUPPORT" or "HELPDESK" => "CS",
+                    "MARKETING" or "GROWTH" => "MKT",
+                    "LEGAL" or "COMPLIANCE" or "AUDIT" => "LEGAL",
+                    "PROCUREMENT" or "VENDOR" or "SOURCING" => "PROC",
+                    "OPS" or "OPERATIONS" or "ADMIN" => "OPS",
+                    "EXEC" or "EXECUTIVE" or "LEADERSHIP" => "EXEC",
+                    _ => rawDept
+                };
+
+                var dept = allDepts.FirstOrDefault(d => d.Code.Equals(mappedDeptCode, StringComparison.OrdinalIgnoreCase) || d.Name.Equals(mappedDeptCode, StringComparison.OrdinalIgnoreCase))
                     ?? defaultDept;
 
                 // Resolve Designation & Level
-                var desigCode = (item.DesignationCode ?? "DESIG_DEV").Trim().ToUpper();
+                var desigCode = (item.DesignationCode ?? "").Trim();
                 var desig = allDesigs.FirstOrDefault(d => d.Code.Equals(desigCode, StringComparison.OrdinalIgnoreCase) || d.Title.Equals(desigCode, StringComparison.OrdinalIgnoreCase))
                     ?? defaultDesig;
 
                 // Resolve Role
                 var targetRoleCode = !string.IsNullOrWhiteSpace(item.RoleCode)
                     ? item.RoleCode.Trim().ToUpper()
-                    : (desig.DefaultRoleCode ?? SystemRoleCodes.Developer);
+                    : (desig?.DefaultRoleCode ?? SystemRoleCodes.EmpEmployee);
 
                 var role = allRoles.FirstOrDefault(r => r.Code.Equals(targetRoleCode, StringComparison.OrdinalIgnoreCase))
                     ?? defaultRole;
 
-                var portalType = desig.HierarchyTrack == HierarchyTracks.Hr ? PortalTypes.Hr : PortalTypes.Employee;
+                var portalType = (role.Code == SystemRoleCodes.EmpHrAdmin || role.Code == SystemRoleCodes.EmpHrExecutive) ? PortalTypes.Hr : PortalTypes.Employee;
 
                 companyEmpCount++;
                 var employeeCode = $"{prefix}-{companyEmpCount:D3}";
@@ -777,6 +915,8 @@ namespace WorkSphere.API.Controllers
                     companyEmpCount++;
                     employeeCode = $"{prefix}-{companyEmpCount:D3}";
                 }
+
+                var resolvedLevelId = desig?.OrganizationalLevelId ?? defaultLevel?.Id;
 
                 var newEmp = new Employee
                 {
@@ -788,11 +928,12 @@ namespace WorkSphere.API.Controllers
                     CompanyId = company.Id,
                     IsMainHr = false,
                     DepartmentId = dept.Id,
-                    DesignationId = desig.Id,
-                    OrganizationalLevelId = desig.OrganizationalLevelId,
+                    DesignationId = desig?.Id,
+                    OrganizationalLevelId = resolvedLevelId,
+                    JobTitle = !string.IsNullOrWhiteSpace(item.DesignationCode) ? item.DesignationCode.Trim() : (desig?.Title ?? "Specialist"),
                     Phone = !string.IsNullOrWhiteSpace(item.Phone) ? item.Phone.Trim() : "+91 98450 55667",
                     EmploymentType = !string.IsNullOrWhiteSpace(item.EmploymentType) ? item.EmploymentType.Trim() : "Full-time",
-                    WorkLocation = !string.IsNullOrWhiteSpace(item.WorkLocation) ? item.WorkLocation.Trim() : "Bangalore, India",
+                    WorkLocation = !string.IsNullOrWhiteSpace(item.WorkLocation) ? item.WorkLocation.Trim() : "Hyderabad HQ, India",
                     WorkStatus = "Active",
                     CreatedByEmployeeId = creatorHr.Id,
                     JoinedAt = DateTime.UtcNow
@@ -835,6 +976,14 @@ namespace WorkSphere.API.Controllers
                     Description = $"Issued by {creatorHr.FullName} upon Employee Directory bulk import."
                 });
 
+                var resolvedRoleTitle = !string.IsNullOrWhiteSpace(newEmp.JobTitle)
+                    ? newEmp.JobTitle
+                    : (desig?.Title ?? role.Name);
+
+                var resolvedLevelCode = desig?.OrganizationalLevel?.Code
+                    ?? allLevels.FirstOrDefault(l => l.Id == resolvedLevelId)?.Code
+                    ?? "L8";
+
                 result.TotalImported++;
                 result.ImportedEmployees.Add(new
                 {
@@ -842,8 +991,8 @@ namespace WorkSphere.API.Controllers
                     name = newEmp.FullName,
                     email = newEmp.Email,
                     department = dept.Name,
-                    role = desig.Title,
-                    level = desig.OrganizationalLevel?.Code,
+                    role = resolvedRoleTitle,
+                    level = resolvedLevelCode,
                     portalType = newEmp.PortalType
                 });
             }

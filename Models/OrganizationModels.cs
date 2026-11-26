@@ -107,6 +107,9 @@ namespace WorkSphere.API.Models
         [Column("head_employee_id")]
         public Guid? HeadEmployeeId { get; set; }
 
+        [ForeignKey(nameof(HeadEmployeeId))]
+        public Employee? HeadEmployee { get; set; }
+
         [Column("parent_department_id")]
         public Guid? ParentDepartmentId { get; set; }
 
@@ -273,6 +276,14 @@ namespace WorkSphere.API.Models
 
         [ForeignKey(nameof(DesignationId))]
         public Designation? Designation { get; set; }
+
+        /// <summary>
+        /// Optional plain-text Job Title (e.g. "Senior React Developer", "Lead Solutions Architect")
+        /// Designations master is eliminated; job titles are stored freely on employee records.
+        /// </summary>
+        [MaxLength(120)]
+        [Column("job_title")]
+        public string? JobTitle { get; set; }
 
         [Column("organizational_level_id")]
         public Guid? OrganizationalLevelId { get; set; }

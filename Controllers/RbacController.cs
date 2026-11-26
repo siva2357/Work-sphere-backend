@@ -32,9 +32,16 @@ namespace WorkSphere.API.Controllers
         public async Task<IActionResult> GetDepartmentsHierarchy()
         {
             var allDepartments = await _db.Departments
+                .Include(d => d.HeadEmployee)
                 .Where(d => d.IsActive)
                 .OrderBy(d => d.Code)
                 .ToListAsync();
+
+            var deptEmployeeCounts = await _db.Employees
+                .Where(e => e.IsActive && e.DepartmentId != null)
+                .GroupBy(e => e.DepartmentId!.Value)
+                .Select(g => new { DepartmentId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(g => g.DepartmentId, g => g.Count);
 
             var topLevel = allDepartments
                 .Where(d => d.ParentDepartmentId == null)
@@ -45,7 +52,9 @@ namespace WorkSphere.API.Controllers
                     d.Name,
                     d.Description,
                     d.HeadEmployeeId,
+                    HeadEmployeeName = d.HeadEmployee?.FullName,
                     d.IsActive,
+                    EmployeeCount = deptEmployeeCounts.TryGetValue(d.Id, out var count) ? count : 0,
                     SubDepartments = allDepartments
                         .Where(sub => sub.ParentDepartmentId == d.Id)
                         .Select(sub => new
@@ -55,7 +64,9 @@ namespace WorkSphere.API.Controllers
                             sub.Name,
                             sub.Description,
                             sub.HeadEmployeeId,
-                            sub.IsActive
+                            HeadEmployeeName = sub.HeadEmployee?.FullName,
+                            sub.IsActive,
+                            EmployeeCount = deptEmployeeCounts.TryGetValue(sub.Id, out var subCount) ? subCount : 0
                         })
                         .ToList()
                 })
@@ -86,6 +97,7 @@ namespace WorkSphere.API.Controllers
                 Name = dto.Name.Trim(),
                 Code = dto.Code.Trim().ToUpper(),
                 Description = dto.Description?.Trim(),
+                HeadEmployeeId = dto.HeadEmployeeId,
                 ParentDepartmentId = dto.ParentDepartmentId,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow
@@ -148,14 +160,13 @@ namespace WorkSphere.API.Controllers
         // ====================================================================
 
         /// <summary>
-        /// Lists all Organizational Levels (L1-L10 & H1-H6) along with their Designations.
+        /// Lists all Organizational Levels (L1-L10).
         /// </summary>
         [HttpGet(ApiConstants.Rbac.Levels)]
         public async Task<IActionResult> GetLevelsAndDesignations()
         {
             var levels = await _db.OrganizationalLevels
-                .OrderBy(l => l.HierarchyTrack)
-                .ThenBy(l => l.RankOrder)
+                .OrderBy(l => l.RankOrder)
                 .ToListAsync();
 
             var designations = await _db.Designations.ToListAsync();
@@ -184,6 +195,47 @@ namespace WorkSphere.API.Controllers
             });
 
             return Ok(result);
+        }
+
+        /// <summary>
+        /// Updates an Organizational Level code, name, or description.
+        /// </summary>
+        [HttpPut("levels/{id:guid}")]
+        public async Task<IActionResult> UpdateOrganizationalLevel(Guid id, [FromBody] UpdateOrganizationalLevelDto dto)
+        {
+            var level = await _db.OrganizationalLevels.FindAsync(id);
+            if (level == null)
+            {
+                return NotFound(new { message = "Organizational level not found." });
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.Code))
+            {
+                level.Code = dto.Code.Trim().ToUpper();
+            }
+            if (!string.IsNullOrWhiteSpace(dto.Name))
+            {
+                level.Name = dto.Name.Trim();
+            }
+            if (dto.Description != null)
+            {
+                level.Description = dto.Description.Trim();
+            }
+
+            await _db.SaveChangesAsync();
+            return Ok(new
+            {
+                message = $"Level '{level.Code}' updated successfully.",
+                level = new
+                {
+                    level.Id,
+                    level.Code,
+                    level.Name,
+                    level.HierarchyTrack,
+                    level.RankOrder,
+                    level.Description
+                }
+            });
         }
 
         /// <summary>
@@ -476,6 +528,46 @@ namespace WorkSphere.API.Controllers
         // ====================================================================
         // 4. EMPLOYEES HIERARCHY & PERMISSION OVERRIDES
         // ====================================================================
+
+        /// <summary>
+        /// Returns all eligible unassigned employees who are at Level 3 (or department heads)
+        /// not currently heading any other department, so they can be assigned as department head.
+        /// </summary>
+        [HttpGet("eligible-department-heads")]
+        public async Task<IActionResult> GetEligibleDepartmentHeads([FromQuery] Guid? currentDeptId = null)
+        {
+            // All department head IDs currently assigned to other active departments
+            var assignedHeadIds = await _db.Departments
+                .Where(d => d.IsActive && d.HeadEmployeeId != null && (currentDeptId == null || d.Id != currentDeptId.Value))
+                .Select(d => d.HeadEmployeeId!.Value)
+                .Distinct()
+                .ToListAsync();
+
+            // Find employees at Level L3 (or higher executive leadership L1-L3) who are not already heading another department
+            var query = _db.Employees
+                .Include(e => e.OrganizationalLevel)
+                .Include(e => e.Department)
+                .Where(e => e.IsActive && !assignedHeadIds.Contains(e.Id));
+
+            // Filter for Level L3 (and senior management L1-L3 eligible)
+            var eligibleEmployees = await query
+                .Where(e => e.OrganizationalLevel != null && (e.OrganizationalLevel.Code == "L3" || e.OrganizationalLevel.RankOrder == 3))
+                .OrderBy(e => e.FullName)
+                .Select(e => new
+                {
+                    e.Id,
+                    e.EmployeeCode,
+                    e.FullName,
+                    e.Email,
+                    LevelCode = e.OrganizationalLevel != null ? e.OrganizationalLevel.Code : "L3",
+                    LevelName = e.OrganizationalLevel != null ? e.OrganizationalLevel.Name : "Director / Head of Department",
+                    CurrentDepartment = e.Department != null ? e.Department.Name : null,
+                    IsAssignedToAnotherDept = false
+                })
+                .ToListAsync();
+
+            return Ok(eligibleEmployees);
+        }
 
         /// <summary>
         /// Lists all employees with their Organizational Level, Designation, Roles, and Reporting relationships.
