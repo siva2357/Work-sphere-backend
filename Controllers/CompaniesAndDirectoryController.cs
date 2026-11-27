@@ -768,9 +768,12 @@ namespace WorkSphere.API.Controllers
                     .Select(h => h.Trim().ToLowerInvariant().Replace(" ", "").Replace("_", ""))
                     .ToList();
 
+                int idxEmpCode = headers.FindIndex(h => h is "employeecode" or "empcode" or "code" or "id" or "employeeid");
                 int idxFullName = headers.FindIndex(h => h is "fullname" or "name");
                 int idxEmail = headers.FindIndex(h => h is "email" or "workemail");
                 int idxDept = headers.FindIndex(h => h is "departmentcode" or "department" or "dept");
+                int idxLevel = headers.FindIndex(h => h is "levelcode" or "level" or "orglevel");
+                int idxJobTitle = headers.FindIndex(h => h is "jobtitle" or "title" or "position");
                 int idxDesig = headers.FindIndex(h => h is "designationcode" or "designation" or "role");
                 int idxRole = headers.FindIndex(h => h is "rolecode" or "systemrole" or "systemrolecode");
                 int idxType = headers.FindIndex(h => h is "employmenttype" or "type");
@@ -783,7 +786,7 @@ namespace WorkSphere.API.Controllers
                 {
                     return BadRequest(new
                     {
-                        message = "Invalid CSV format. Header line must contain at least 'FullName' and 'Email' columns. Example: FullName,Email,DepartmentCode,DesignationCode,RoleCode,EmploymentType,WorkLocation,Phone,InitialPassword,ManagerEmployeeCode"
+                        message = "Invalid CSV format. Header line must contain at least 'FullName' and 'Email' columns. Example: EmployeeCode,FullName,Email,DepartmentCode,LevelCode,JobTitle,RoleCode,EmploymentType,WorkLocation,Phone,InitialPassword,ManagerEmployeeCode"
                     });
                 }
 
@@ -798,18 +801,25 @@ namespace WorkSphere.API.Controllers
                     var email = cols[idxEmail].Trim();
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email)) continue;
 
+                    var jobTitleVal = idxJobTitle >= 0 && idxJobTitle < cols.Count && !string.IsNullOrWhiteSpace(cols[idxJobTitle])
+                        ? cols[idxJobTitle].Trim()
+                        : (idxDesig >= 0 && idxDesig < cols.Count && !string.IsNullOrWhiteSpace(cols[idxDesig]) ? cols[idxDesig].Trim() : "Software Engineer");
+
                     parsedEmployees.Add(new MainHrCreateEmployeeDto
                     {
                         CreatedByHrEmailOrCode = creatorHr.Email,
+                        EmployeeCode = idxEmpCode >= 0 && idxEmpCode < cols.Count && !string.IsNullOrWhiteSpace(cols[idxEmpCode]) ? cols[idxEmpCode].Trim() : null,
                         FullName = name,
                         Email = email,
-                        DepartmentCode = idxDept >= 0 && idxDept < cols.Count && !string.IsNullOrWhiteSpace(cols[idxDept]) ? cols[idxDept].Trim() : "ENG",
-                        DesignationCode = idxDesig >= 0 && idxDesig < cols.Count && !string.IsNullOrWhiteSpace(cols[idxDesig]) ? cols[idxDesig].Trim() : "DESIG_DEV",
+                        DepartmentCode = idxDept >= 0 && idxDept < cols.Count && !string.IsNullOrWhiteSpace(cols[idxDept]) ? cols[idxDept].Trim() : "IT",
+                        LevelCode = idxLevel >= 0 && idxLevel < cols.Count && !string.IsNullOrWhiteSpace(cols[idxLevel]) ? cols[idxLevel].Trim() : null,
+                        JobTitle = jobTitleVal,
+                        DesignationCode = jobTitleVal,
                         RoleCode = idxRole >= 0 && idxRole < cols.Count && !string.IsNullOrWhiteSpace(cols[idxRole]) ? cols[idxRole].Trim() : null,
                         EmploymentType = idxType >= 0 && idxType < cols.Count && !string.IsNullOrWhiteSpace(cols[idxType]) ? cols[idxType].Trim() : "Full-time",
-                        WorkLocation = idxLoc >= 0 && idxLoc < cols.Count && !string.IsNullOrWhiteSpace(cols[idxLoc]) ? cols[idxLoc].Trim() : "Bangalore, India",
+                        WorkLocation = idxLoc >= 0 && idxLoc < cols.Count && !string.IsNullOrWhiteSpace(cols[idxLoc]) ? cols[idxLoc].Trim() : "Hyderabad HQ, India",
                         Phone = idxPhone >= 0 && idxPhone < cols.Count && !string.IsNullOrWhiteSpace(cols[idxPhone]) ? cols[idxPhone].Trim() : "+91 98450 55667",
-                        InitialPassword = idxPassword >= 0 && idxPassword < cols.Count && !string.IsNullOrWhiteSpace(cols[idxPassword]) ? cols[idxPassword].Trim() : "Welcome@12345",
+                        InitialPassword = idxPassword >= 0 && idxPassword < cols.Count && !string.IsNullOrWhiteSpace(cols[idxPassword]) ? cols[idxPassword].Trim() : "Welcome@123",
                         ManagerEmployeeCode = idxManager >= 0 && idxManager < cols.Count && !string.IsNullOrWhiteSpace(cols[idxManager]) ? cols[idxManager].Trim() : null
                     });
                 }
@@ -851,10 +861,23 @@ namespace WorkSphere.API.Controllers
             var companyEmpCount = await _db.Employees.CountAsync(e => e.CompanyId == company.Id);
             var initialDocCount = await _db.EmployeeDocuments.CountAsync();
 
+            var existingCodes = (await _db.Employees
+                .Where(e => e.CompanyId == company.Id)
+                .Select(e => e.EmployeeCode.ToLower())
+                .ToListAsync())
+                .ToHashSet();
+
+            var deptCounters = await _db.Employees
+                .Where(e => e.CompanyId == company.Id && e.DepartmentId != null)
+                .GroupBy(e => e.DepartmentId)
+                .Select(g => new { DeptId = g.Key!.Value, Count = g.Count() })
+                .ToDictionaryAsync(x => x.DeptId, x => x.Count);
+
             var batchEmployees = new List<Employee>();
             var batchRoles = new List<EmployeeRole>();
             var batchLeaves = new List<LeaveBalanceRecord>();
             var batchDocs = new List<EmployeeDocumentRecord>();
+            var empManagerMap = new Dictionary<Guid, string>();
 
             foreach (var item in items)
             {
@@ -906,17 +929,51 @@ namespace WorkSphere.API.Controllers
                 var role = allRoles.FirstOrDefault(r => r.Code.Equals(targetRoleCode, StringComparison.OrdinalIgnoreCase))
                     ?? defaultRole;
 
-                var portalType = (role.Code == SystemRoleCodes.EmpHrAdmin || role.Code == SystemRoleCodes.EmpHrExecutive) ? PortalTypes.Hr : PortalTypes.Employee;
+                var portalType = (role.Code == SystemRoleCodes.EmpHrAdmin ||
+                                  role.Code == SystemRoleCodes.EmpHrExecutive ||
+                                  role.Code == SystemRoleCodes.EmpPayrollAdmin ||
+                                  (dept.Code == "HR" && role.Code == SystemRoleCodes.EmpDeptManager))
+                    ? PortalTypes.Hr
+                    : PortalTypes.Employee;
 
-                companyEmpCount++;
-                var employeeCode = $"{prefix}-{companyEmpCount:D3}";
-                while (existingEmails.Contains(employeeCode.ToLower()))
+                // Resolve Employee Code (Department-specific)
+                string employeeCode;
+                if (!string.IsNullOrWhiteSpace(item.EmployeeCode))
                 {
-                    companyEmpCount++;
-                    employeeCode = $"{prefix}-{companyEmpCount:D3}";
+                    employeeCode = item.EmployeeCode.Trim().ToUpper();
+                    if (existingCodes.Contains(employeeCode.ToLower()))
+                    {
+                        result.TotalSkipped++;
+                        result.Messages.Add($"Skipped '{item.FullName}': Employee code '{employeeCode}' already exists.");
+                        continue;
+                    }
                 }
+                else
+                {
+                    if (!deptCounters.TryGetValue(dept.Id, out var currentDeptCount))
+                    {
+                        currentDeptCount = 0;
+                    }
+                    currentDeptCount++;
+                    deptCounters[dept.Id] = currentDeptCount;
+                    employeeCode = $"{prefix}-{dept.Code}-{currentDeptCount:D3}";
+                    while (existingCodes.Contains(employeeCode.ToLower()))
+                    {
+                        currentDeptCount++;
+                        deptCounters[dept.Id] = currentDeptCount;
+                        employeeCode = $"{prefix}-{dept.Code}-{currentDeptCount:D3}";
+                    }
+                }
+                existingCodes.Add(employeeCode.ToLower());
 
-                var resolvedLevelId = desig?.OrganizationalLevelId ?? defaultLevel?.Id;
+                var resolvedLevel = !string.IsNullOrWhiteSpace(item.LevelCode)
+                    ? allLevels.FirstOrDefault(l => l.Code.Equals(item.LevelCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                    : null;
+                var resolvedLevelId = resolvedLevel?.Id ?? desig?.OrganizationalLevelId ?? defaultLevel?.Id;
+
+                var resolvedJobTitle = !string.IsNullOrWhiteSpace(item.JobTitle)
+                    ? item.JobTitle.Trim()
+                    : (!string.IsNullOrWhiteSpace(item.DesignationCode) ? item.DesignationCode.Trim() : (desig?.Title ?? "Software Engineer"));
 
                 var newEmp = new Employee
                 {
@@ -930,7 +987,7 @@ namespace WorkSphere.API.Controllers
                     DepartmentId = dept.Id,
                     DesignationId = desig?.Id,
                     OrganizationalLevelId = resolvedLevelId,
-                    JobTitle = !string.IsNullOrWhiteSpace(item.DesignationCode) ? item.DesignationCode.Trim() : (desig?.Title ?? "Specialist"),
+                    JobTitle = resolvedJobTitle,
                     Phone = !string.IsNullOrWhiteSpace(item.Phone) ? item.Phone.Trim() : "+91 98450 55667",
                     EmploymentType = !string.IsNullOrWhiteSpace(item.EmploymentType) ? item.EmploymentType.Trim() : "Full-time",
                     WorkLocation = !string.IsNullOrWhiteSpace(item.WorkLocation) ? item.WorkLocation.Trim() : "Hyderabad HQ, India",
@@ -942,6 +999,10 @@ namespace WorkSphere.API.Controllers
 
                 batchEmployees.Add(newEmp);
                 existingEmails.Add(normalizedEmail);
+                if (!string.IsNullOrWhiteSpace(item.ManagerEmployeeCode))
+                {
+                    empManagerMap[newEmp.Id] = item.ManagerEmployeeCode.Trim();
+                }
 
                 batchRoles.Add(new EmployeeRole
                 {
@@ -1004,6 +1065,38 @@ namespace WorkSphere.API.Controllers
                 await _db.LeaveBalances.AddRangeAsync(batchLeaves);
                 await _db.EmployeeDocuments.AddRangeAsync(batchDocs);
                 await _db.SaveChangesAsync();
+
+                if (empManagerMap.Count > 0)
+                {
+                    var allCompanyEmployees = await _db.Employees
+                        .Where(e => e.CompanyId == company.Id)
+                        .ToListAsync();
+                    var empByCode = allCompanyEmployees
+                        .Where(e => !string.IsNullOrEmpty(e.EmployeeCode))
+                        .ToDictionary(e => e.EmployeeCode.ToLowerInvariant(), e => e);
+
+                    var batchReporting = new List<ReportingRelationship>();
+                    foreach (var (empId, mgrCode) in empManagerMap)
+                    {
+                        if (empByCode.TryGetValue(mgrCode.ToLowerInvariant(), out var mgr) && mgr.Id != empId)
+                        {
+                            batchReporting.Add(new ReportingRelationship
+                            {
+                                EmployeeId = empId,
+                                ManagerEmployeeId = mgr.Id,
+                                RelationshipType = "Primary",
+                                IsPrimary = true,
+                                IsActive = true
+                            });
+                        }
+                    }
+
+                    if (batchReporting.Count > 0)
+                    {
+                        await _db.ReportingRelationships.AddRangeAsync(batchReporting);
+                        await _db.SaveChangesAsync();
+                    }
+                }
             }
 
             result.Messages.Add($"Successfully imported {result.TotalImported} employees into {company.Name} ({company.CompanyCode}).");

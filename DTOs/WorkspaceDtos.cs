@@ -117,6 +117,11 @@ namespace WorkSphere.API.DTOs
     public class MainHrCreateEmployeeDto
     {
         /// <summary>
+        /// Optional explicit department-based employee code (e.g. "SUBK-IT-001"). If omitted, generated automatically.
+        /// </summary>
+        public string? EmployeeCode { get; set; }
+
+        /// <summary>
         /// Email or EmployeeCode of the Main HR administrator creating this employee in the Employee Directory.
         /// </summary>
         public string CreatedByHrEmailOrCode { get; set; } = "chro@worksphere.com";
