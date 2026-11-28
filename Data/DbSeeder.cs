@@ -37,6 +37,9 @@ namespace WorkSphere.API.Data
 
             // 3. Exactly ONE Company (WorkSphere Technologies Pvt. Ltd.) and its Main HR Administrator (Victoria Sterling)
             await SeedCompaniesAsync(db, deptByCode);
+
+            // 4. Standard Approval Workflows for Leave, Resignation, Promotion, etc.
+            await SeedApprovalWorkflowsAsync(db);
         }
 
         /// <summary>
@@ -285,6 +288,65 @@ namespace WorkSphere.API.Data
                 new EmployeeRole { EmployeeId = wsMainHr.Id, RoleId = roleByCode[SystemRoleCodes.EmpHrAdmin].Id, AssignedDepartmentId = deptByCode["HR"].Id, IsPrimary = true },
                 new EmployeeRole { EmployeeId = wsMainHr.Id, RoleId = roleByCode[SystemRoleCodes.EmpOrgAdmin].Id, AssignedDepartmentId = deptByCode["HR"].Id, IsPrimary = false }
             );
+
+            await db.SaveChangesAsync();
+        }
+
+        private static async Task SeedApprovalWorkflowsAsync(AppDbContext db)
+        {
+            if (await db.ApprovalWorkflows.AnyAsync()) return;
+
+            var hrAdminRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.EmpHrAdmin)
+                ?? await db.Roles.FirstOrDefaultAsync();
+            var teamLeadRole = await db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.EmpTeamLead)
+                ?? hrAdminRole;
+
+            var workflowSpecs = new (string Name, string Module, string Description)[]
+            {
+                ("Standard Leave Request Workflow", PermissionModules.Leave, "Multi-level leave approval: Reporting Manager then HR sign-off"),
+                ("Resignation Review Workflow", "Resignation Request", "Multi-stage resignation processing: Manager then HR exit approval"),
+                ("Appraisal & Salary Review Workflow", "Appraisal & Salary Review", "Hike & performance evaluation: Manager review and HR confirmation"),
+                ("Promotion Request Workflow", "Promotion Request", "Elevation in rank & title: Manager recommendation and HR sign-off"),
+                ("Hardware & Asset Provisioning", "Hardware / Asset", "Internal IT hardware request: Team Lead approval and fulfillment"),
+                ("IT & System Access Workflow", "IT & System Access", "Security, database, and cloud IAM credentials: Lead & Admin approval"),
+                ("Department Transfer Workflow", "Department Transfer", "Cross-department relocation: Origin manager and HR sign-off"),
+                ("Work From Home Workflow", "Work From Home", "Hybrid and remote work approvals: Direct manager approval"),
+                ("Expense Reimbursement Workflow", "Expense Reimbursement", "Travel and business expense review: Manager and Accounts sign-off"),
+                ("Software License Workflow", "Software License", "Engineering SaaS and IDE seat licenses: Team Lead approval"),
+                ("Office Supplies & Ergonomics", "Office Supplies & Ergonomics", "Workstation accessories and ergonomics: Team Lead approval")
+            };
+
+            foreach (var spec in workflowSpecs)
+            {
+                var wf = new ApprovalWorkflow
+                {
+                    Id = Guid.NewGuid(),
+                    Name = spec.Name,
+                    Module = spec.Module,
+                    Description = spec.Description,
+                    IsActive = true
+                };
+
+                wf.Steps.Add(new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    WorkflowId = wf.Id,
+                    StepOrder = 1,
+                    StepName = "Reporting Manager Review",
+                    RequiredRoleId = teamLeadRole?.Id ?? Guid.Empty
+                });
+
+                wf.Steps.Add(new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    WorkflowId = wf.Id,
+                    StepOrder = 2,
+                    StepName = "HR Final Sign-Off",
+                    RequiredRoleId = hrAdminRole?.Id ?? Guid.Empty
+                });
+
+                db.ApprovalWorkflows.Add(wf);
+            }
 
             await db.SaveChangesAsync();
         }

@@ -4,8 +4,12 @@ namespace WorkSphere.API.DTOs
 {
     public class CreateEmployeeRequestDto
     {
-        [Required]
-        public Guid EmployeeId { get; set; }
+        /// <summary>
+        /// Accepts either Employee GUID or Employee Code (e.g. "SUBK-IT-005").
+        /// </summary>
+        public string? EmployeeId { get; set; }
+
+        public string? EmployeeCode { get; set; }
 
         /// <summary>
         /// "Leave Request", "Resignation Request", "Appraisal & Salary Review", "Promotion Request", etc.

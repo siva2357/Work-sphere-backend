@@ -88,6 +88,7 @@ namespace WorkSphere.API.Constants
         {
             public const string Base = "api/requests";
             public const string Workflows = "workflows";
+            public const string Categories = "categories";
             public const string GetAll = "";
             public const string Create = "";
             public const string Approve = "{requestCode}/approve";
@@ -95,6 +96,7 @@ namespace WorkSphere.API.Constants
 
             public const string FullBase = "/api/requests";
             public const string FullWorkflows = "/api/requests/workflows";
+            public const string FullCategories = "/api/requests/categories";
         }
 
         /// <summary>

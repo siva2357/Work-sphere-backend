@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using WorkSphere.API.Constants;
 using WorkSphere.API.Data;
 using WorkSphere.API.DTOs;
@@ -54,6 +55,40 @@ namespace WorkSphere.API.Controllers
             });
 
             return Ok(result);
+        }
+
+        /// <summary>
+        /// Returns all seeded Request Categories available for employee requests.
+        /// </summary>
+        [HttpGet(ApiConstants.Requests.Categories)]
+        public async Task<IActionResult> GetRequestCategories()
+        {
+            var workflows = await _db.ApprovalWorkflows
+                .Where(w => w.IsActive && w.Module != PermissionModules.Recruitment)
+                .OrderBy(w => w.Name)
+                .ToListAsync();
+
+            if (!workflows.Any())
+            {
+                var fallback = RequestCategories.All.Select(c => new
+                {
+                    label = c,
+                    value = c,
+                    description = $"Standard submission for {c}"
+                }).ToList();
+                return Ok(fallback);
+            }
+
+            var categories = workflows.Select(w => new
+            {
+                label = w.Module == PermissionModules.Leave ? RequestCategories.LeaveRequest : w.Module,
+                value = w.Module == PermissionModules.Leave ? RequestCategories.LeaveRequest : w.Module,
+                description = w.Description
+            })
+            .DistinctBy(c => c.value)
+            .ToList();
+
+            return Ok(categories);
         }
 
         /// <summary>
@@ -161,10 +196,42 @@ namespace WorkSphere.API.Controllers
         [HttpPost]
         public async Task<IActionResult> CreateRequest([FromBody] CreateEmployeeRequestDto dto)
         {
-            var employee = await _db.Employees
-                .Include(e => e.Department)
-                .Include(e => e.Designation)
-                .FirstOrDefaultAsync(e => e.Id == dto.EmployeeId);
+            var empIdentifier = (dto.EmployeeId ?? dto.EmployeeCode ?? "").Trim();
+            var claimEmail = User.FindFirst(ClaimTypes.Email)?.Value;
+            var claimEmpCode = User.FindFirst("employee_code")?.Value;
+
+            Employee? employee = null;
+            if (Guid.TryParse(empIdentifier, out var guidId))
+            {
+                employee = await _db.Employees
+                    .Include(e => e.Department)
+                    .Include(e => e.Designation)
+                    .FirstOrDefaultAsync(e => e.Id == guidId);
+            }
+
+            if (employee == null && !string.IsNullOrWhiteSpace(empIdentifier))
+            {
+                employee = await _db.Employees
+                    .Include(e => e.Department)
+                    .Include(e => e.Designation)
+                    .FirstOrDefaultAsync(e => e.EmployeeCode.ToLower() == empIdentifier.ToLower());
+            }
+
+            if (employee == null && !string.IsNullOrWhiteSpace(claimEmpCode))
+            {
+                employee = await _db.Employees
+                    .Include(e => e.Department)
+                    .Include(e => e.Designation)
+                    .FirstOrDefaultAsync(e => e.EmployeeCode.ToLower() == claimEmpCode.ToLower());
+            }
+
+            if (employee == null && !string.IsNullOrWhiteSpace(claimEmail))
+            {
+                employee = await _db.Employees
+                    .Include(e => e.Department)
+                    .Include(e => e.Designation)
+                    .FirstOrDefaultAsync(e => e.Email.ToLower() == claimEmail.ToLower());
+            }
 
             if (employee == null)
             {
@@ -183,7 +250,44 @@ namespace WorkSphere.API.Controllers
                 ?? await _db.ApprovalWorkflows
                     .Include(w => w.Steps)
                         .ThenInclude(s => s.RequiredRole)
-                    .FirstAsync(w => w.Module == PermissionModules.Leave);
+                    .FirstOrDefaultAsync(w => w.Module == PermissionModules.Leave)
+                ?? await _db.ApprovalWorkflows
+                    .Include(w => w.Steps)
+                        .ThenInclude(s => s.RequiredRole)
+                    .FirstOrDefaultAsync();
+
+            if (workflow == null)
+            {
+                var hrAdminRole = await _db.Roles.FirstOrDefaultAsync(r => r.Code == SystemRoleCodes.EmpHrAdmin)
+                    ?? await _db.Roles.FirstOrDefaultAsync();
+
+                workflow = new ApprovalWorkflow
+                {
+                    Id = Guid.NewGuid(),
+                    Name = $"{dto.Category} Standard Workflow",
+                    Module = workflowModuleKey,
+                    Description = $"Standard multi-level approval workflow for {dto.Category}",
+                    IsActive = true
+                };
+                workflow.Steps.Add(new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    WorkflowId = workflow.Id,
+                    StepOrder = 1,
+                    StepName = "Reporting Manager Review",
+                    RequiredRoleId = hrAdminRole?.Id ?? Guid.Empty
+                });
+                workflow.Steps.Add(new ApprovalStep
+                {
+                    Id = Guid.NewGuid(),
+                    WorkflowId = workflow.Id,
+                    StepOrder = 2,
+                    StepName = "HR Final Sign-Off",
+                    RequiredRoleId = hrAdminRole?.Id ?? Guid.Empty
+                });
+                _db.ApprovalWorkflows.Add(workflow);
+                await _db.SaveChangesAsync();
+            }
 
             Designation? targetDesignation = null;
             if (!string.IsNullOrWhiteSpace(dto.RequestedDesignationCode))
@@ -223,6 +327,11 @@ namespace WorkSphere.API.Controllers
             _db.EmployeeRequests.Add(newRequest);
             await _db.SaveChangesAsync();
 
+            // Resolve direct manager from ReportingRelationships if available
+            var reportingRel = await _db.ReportingRelationships
+                .Include(r => r.Manager)
+                .FirstOrDefaultAsync(r => r.EmployeeId == employee.Id && r.IsActive && r.IsPrimary);
+
             // Resolve approvers from EmployeeRoles for each step in the workflow
             var employeeRoles = await _db.EmployeeRoles
                 .Include(er => er.Employee)
@@ -232,11 +341,19 @@ namespace WorkSphere.API.Controllers
             for (var i = 0; i < orderedSteps.Count; i++)
             {
                 var step = orderedSteps[i];
-                var roleCode = step.RequiredRole?.Code ?? SystemRoleCodes.HrManager;
+                var roleCode = step.RequiredRole?.Code ?? SystemRoleCodes.EmpHrAdmin;
                 var roleName = step.RequiredRole?.Name ?? "Approver";
 
-                var matchedApprover = employeeRoles
-                    .FirstOrDefault(er => er.Role != null && er.Role.Code == roleCode)?.Employee;
+                Employee? matchedApprover = null;
+                if (i == 0 && reportingRel?.Manager != null)
+                {
+                    matchedApprover = reportingRel.Manager;
+                }
+                else
+                {
+                    matchedApprover = employeeRoles
+                        .FirstOrDefault(er => er.Role != null && er.Role.Code == roleCode)?.Employee;
+                }
 
                 _db.RequestApprovalChainSteps.Add(new RequestApprovalChainStep
                 {
