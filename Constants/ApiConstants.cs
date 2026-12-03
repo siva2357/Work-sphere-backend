@@ -199,6 +199,27 @@ namespace WorkSphere.API.Constants
             public const string FullPermissions = "/api/helpers/permissions";
             public const string FullRolePermissions = "/api/helpers/role-permissions";
         }
+
+        /// <summary>
+        /// 11. Work-Sphere Document Generator Module (/api/documents)
+        /// Connects exclusively to WS-* codes in standalone Document-generator
+        /// </summary>
+        public static class Documents
+        {
+            public const string Base = "api/documents";
+            public const string Templates = "templates";
+            public const string All = "all";
+            public const string Preview = "preview";
+            public const string Generate = "generate";
+            public const string Download = "download/{documentCode}";
+            public const string ByCode = "{documentCode}";
+
+            public const string FullBase = "/api/documents";
+            public const string FullTemplates = "/api/documents/templates";
+            public const string FullAll = "/api/documents/all";
+            public const string FullPreview = "/api/documents/preview";
+            public const string FullGenerate = "/api/documents/generate";
+        }
     }
 }
 

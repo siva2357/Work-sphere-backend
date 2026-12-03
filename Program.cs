@@ -4,6 +4,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using WorkSphere.API.Constants;
 using WorkSphere.API.Data;
+using WorkSphere.API.DocumentGenerator;
 using WorkSphere.API.Services;
 using DotNetEnv;
 
@@ -14,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Controllers & Services
 builder.Services.AddControllers();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
+builder.Services.AddSingleton<IDocumentGeneratorService, DocumentGeneratorService>();
 
 // PostgreSQL + Entity Framework Core
 var postgresConnectionString =
